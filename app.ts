@@ -14,11 +14,14 @@ import ModuleRoutes from "./Kambaz/Modules/routes";
 import AssignmentRoutes from "./Kambaz/Assignments/routes";
 import EnrollmentRoutes from "./Kambaz/Enrollments/routes";
 import { HttpError } from "./Kambaz/http";
+import { assertDemoDatabase, publicDemoConfigured } from "./Kambaz/demo";
 
 export default function createApp() {
   const app = express();
   const db = createDatabase();
   if (mongoose.connection.readyState !== 1) throw new Error("Connect MongoDB before creating the A6 server");
+  assertDemoDatabase(mongoose.connection.name);
+  app.locals.publicDemo = publicDemoConfigured();
   const production = process.env.SERVER_ENV === "production";
   const secret = process.env.SESSION_SECRET || (production ? "" : randomBytes(32).toString("hex"));
   if (!secret) throw new Error("Set SESSION_SECRET before starting the production server");

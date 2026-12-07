@@ -23,9 +23,9 @@ export default function Lab6(app: Express) {
     }
     return patch;
   };
-  app.get("/lab6/status", (_req, res) => {
+  app.get("/lab6/status", (req, res) => {
     const mongo = mongoose.connection.readyState === 1;
-    res.json({ mongo, configured: Boolean(process.env.DATABASE_CONNECTION_STRING),
+    res.json({ mongo, publicDemo: req.app.locals.publicDemo === true, configured: Boolean(process.env.DATABASE_CONNECTION_STRING),
       database: mongo ? mongoose.connection.name : null,
       ...(mongo ? {} : { message: "MongoDB is not connected. Check the server configuration." }),
     });

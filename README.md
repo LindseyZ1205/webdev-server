@@ -44,7 +44,7 @@ Fictional textbook demo accounts (do not enter real passwords or private informa
 - Assignments: `GET/POST /api/courses/:courseId/assignments`, `GET/PUT/DELETE /api/assignments/:assignmentId`.
 - Enrollments: `GET /api/enrollments`, `GET /api/users/:userId/courses`, `POST/DELETE /api/users/:userId/courses/:courseId`, and `GET /api/courses/:courseId/users`. Use `current` for the logged-in user.
 
-Kambaz course/module/assignment reads are public. Editing them requires a faculty or admin session. Users must sign in for account/enrollment APIs; students and TAs cannot edit another account or enrollment. Public signup always creates a STUDENT, even if the payload requests ADMIN. Faculty/admin users can manage users; the client exposes the Users management screen to ADMIN. A user cannot change their own role or delete their own account.
+Kambaz course/module/assignment reads are public. Editing them requires a faculty or admin session. Users must sign in for account/enrollment APIs; students and TAs cannot edit another account or enrollment. Public signup always creates a STUDENT, even if the payload requests ADMIN. Faculty/admin users can manage users; the client exposes the Users management screen to ADMIN. In protected mode, a user cannot change their own role or delete their own account.
 
 ## Checks
 
@@ -54,6 +54,18 @@ npm test
 ```
 
 Tests start a real temporary `mongod` using `mongodb-memory-server`, with an isolated test database. The first run may download the MongoDB binary. They do not use your `.env` Atlas connection. Checks cover existing A5 routes, validation, sessions/role restrictions, course scoping and dependent deletion, Lab 6 CRUD/filtering, user role/name queries, password hashing, and data/session persistence after closing and recreating the API and reconnecting to MongoDB. This is an actual database integration check, not an array mock.
+
+## Optional isolated public classroom demo
+
+The default is protected mode: leave `A6_PUBLIC_DEMO` unset or `false`. All existing staff/session rules above apply.
+
+For the Chapter 6 public CRUD exercises, a separately deployed A6 demonstration may explicitly use `A6_PUBLIC_DEMO=true`. This changes access, not storage: anonymous visitors may read, create, update, and delete the fictional classroom users, courses, modules, assignments, and explicit-ID enrollments. Names are not inspected for grading prefixes, and all operations go through the same Mongo schemas and DAOs. Passwords stay hashed and are never returned. The mode is visible at `/lab6/status` as `publicDemo: true`.
+
+The server refuses this mode unless the URI selects the dedicated **`kambaz_a6_public_demo`** database. Do not point it at the normal `kambaz` database or the A5 deployment. Seed it only with fictional examples, never real student data, private contact details, or reused passwords. Anyone can change or remove demo records, including demo user credentials. The UI and documentation must clearly identify this as a public classroom demonstration.
+
+`/api/users/profile` and every `/api/users/current/...` operation still require a real signed-in session. An anonymous course creation does not enroll a fake user. Signup/signin issue real sessions; signup always creates a STUDENT. In public demo mode, deleting the signed-in demo account also destroys that real session; in protected mode, self-deletion remains denied. CORS, input validation, identity/course immutability, and database persistence remain enabled in both modes.
+
+Activation requires explicit approval to expose this disposable demo data. Prepare and test the code first; only then change the A6 service's URI database and enable the flag. Tests run both modes in separate temporary MongoDB instances and verify the isolation guard, anonymous CRUD, unchanged protected-mode restrictions, and absence of fabricated current-user identities.
 
 ## Deploy
 

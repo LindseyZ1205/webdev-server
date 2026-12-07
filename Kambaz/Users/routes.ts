@@ -1,7 +1,8 @@
 import type { Express, Request } from "express";
 import type { Database, Role, User } from "../types";
-import { body, currentUser, HttpError, param, publicUser, requireFaculty, text } from "../http";
+import { body, currentUser, HttpError, param, publicUser, requireFaculty, requestedUserId, sessionUser, text } from "../http";
 import UsersDao from "./dao";
+import { isPublicDemo } from "../demo";
 
 export default function UserRoutes(app: Express, db: Database) {
   const dao = UsersDao(db);
@@ -50,19 +51,17 @@ export default function UserRoutes(app: Express, db: Database) {
   });
   app.post("/api/users", requireFaculty(db), async (req, res) => { res.status(201).json(publicUser(await dao.createUser(await readUser(req)))); });
   app.get("/api/users/:userId", async (req, res) => {
-    const actor = await currentUser(req, db);
-    const id = param(req, "userId") === "current" ? actor._id : param(req, "userId");
-    if (id !== actor._id && !isStaff(actor)) throw new HttpError(403, "You can only view your own profile");
+    const id = await requestedUserId(req, db);
     const user = await dao.findUserById(id);
     if (!user) throw new HttpError(404, "User not found");
     res.json(publicUser(user));
   });
   app.put("/api/users/:userId", async (req, res) => {
-    const actor = await currentUser(req, db);
-    const id = param(req, "userId") === "current" ? actor._id : param(req, "userId");
+    const id = await requestedUserId(req, db);
+    const actor = await sessionUser(req, db);
     const user = await dao.findUserById(id);
     if (!user) throw new HttpError(404, "User not found");
-    if (id !== actor._id && !isStaff(actor)) throw new HttpError(403, "You can only update your own profile");
+
     const input = body(req), patch: Partial<User> = {};
     for (const field of ["firstName", "lastName", "email", "dob"] as const) {
       if (input[field] !== undefined) patch[field] = text(input[field], field);
@@ -74,16 +73,23 @@ export default function UserRoutes(app: Express, db: Database) {
       patch.username = username;
     }
     if (input.password !== undefined && input.password !== "") patch.password = text(input.password, "Password", true);
-    if (isStaff(actor) && id !== actor._id && input.role !== undefined) {
+    if ((isPublicDemo(req) || (actor && isStaff(actor))) && id !== actor?._id && input.role !== undefined) {
       if (!roles.includes(String(input.role))) throw new HttpError(400, "Invalid role");
       patch.role = input.role as Role;
     }
     res.json(publicUser((await dao.updateUser(id, patch))!));
   });
   app.delete("/api/users/:userId", requireFaculty(db), async (req, res) => {
-    const id = param(req, "userId");
+    const id = await requestedUserId(req, db);
     if (!await dao.findUserById(id)) throw new HttpError(404, "User not found");
-    if (id === (await currentUser(req, db))._id) throw new HttpError(400, "Use another faculty account to delete this account");
-    await dao.deleteUser(id); res.sendStatus(200);
+    const actor = await sessionUser(req, db);
+    const deletingSelf = id === actor?._id;
+    if (deletingSelf && !isPublicDemo(req)) throw new HttpError(400, "Use another faculty account to delete this account");
+    await dao.deleteUser(id);
+    if (deletingSelf) {
+      await new Promise<void>((resolve, reject) => req.session.destroy((error) => error ? reject(error) : resolve()));
+      res.clearCookie("kambaz.sid", { path: "/", httpOnly: true });
+    }
+    res.sendStatus(200);
   });
 }

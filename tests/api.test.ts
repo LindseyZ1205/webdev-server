@@ -11,6 +11,7 @@ import mongoose from "mongoose";
 
 let server: Server, base: string, app: Express, mongo: MongoMemoryServer;
 before(async () => {
+  delete process.env.A6_PUBLIC_DEMO;
   process.env.SERVER_ENV = "development";
   process.env.SESSION_SECRET = "test-session-secret-only";
   mongo = await MongoMemoryServer.create();
@@ -161,7 +162,7 @@ test("CORS allows the configured local client and rejects an unrelated origin", 
 
 test("Lab 6 uses MongoDB, validates input, filters todos, and preserves generated IDs", async () => {
   const status = (await api("/lab6/status")).data;
-  assert.equal(status.mongo, true); assert.equal(status.configured, true);
+  assert.equal(status.mongo, true); assert.equal(status.configured, true); assert.equal(status.publicDemo, false);
   assert.equal(status.database, "kambaz_test"); assert.equal(status.uri, undefined);
   assert.equal((await api("/lab6/todos", "POST", { title: "   " })).status, 400);
   assert.equal((await api("/lab6/todos", "POST", { title: "Invalid", completed: "false" })).status, 400);
