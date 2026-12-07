@@ -1,4 +1,5 @@
-export type Role = "STUDENT" | "FACULTY" | "ADMIN";
+import type { Model } from "mongoose";
+export type Role = "STUDENT" | "TA" | "FACULTY" | "ADMIN";
 export type User = {
   _id: string; username: string; password: string; firstName: string;
   lastName: string; email: string; role: Role; dob: string;
@@ -20,6 +21,6 @@ export type Assignment = {
 };
 export type Enrollment = { _id: string; user: string; course: string };
 export type Database = {
-  users: User[]; courses: Course[]; modules: CourseModule[];
-  assignments: Assignment[]; enrollments: Enrollment[];
+  users: Model<User>; courses: Model<Course>; modules: Model<CourseModule>;
+  assignments: Model<Assignment>; enrollments: Model<Enrollment>;
 };

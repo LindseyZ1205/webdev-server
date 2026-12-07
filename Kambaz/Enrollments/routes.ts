@@ -4,27 +4,27 @@ import { currentUser, param, publicUser, requestedUserId, requireCourse } from "
 import EnrollmentsDao from "./dao";
 export default function EnrollmentRoutes(app: Express, db: Database) {
   const dao = EnrollmentsDao(db);
-  app.get("/api/enrollments", (req, res) => {
-    const actor = currentUser(req, db);
-    res.json(actor.role === "STUDENT" ? db.enrollments.filter((item) => item.user === actor._id) : db.enrollments);
+  app.get("/api/enrollments", async (req, res) => {
+    const actor = await currentUser(req, db);
+    res.json(await db.enrollments.find(["FACULTY", "ADMIN"].includes(actor.role) ? {} : { user: actor._id }).lean());
   });
-  app.get("/api/users/:userId/courses", (req, res) => {
-    const id = requestedUserId(req, db);
-    const ids = new Set(db.enrollments.filter((item) => item.user === id).map((item) => item.course));
-    res.json(db.courses.filter((course) => ids.has(course._id)));
+  app.get("/api/users/:userId/courses", async (req, res) => {
+    const id = await requestedUserId(req, db);
+    const memberships = await db.enrollments.find({ user: id }).lean();
+    res.json(await db.courses.find({ _id: { $in: memberships.map((item) => item.course) } }).lean());
   });
-  app.post("/api/users/:userId/courses/:courseId", (req, res) => {
-    const userId = requestedUserId(req, db), courseId = param(req, "courseId");
-    requireCourse(db, courseId); res.json(dao.enrollUserInCourse(userId, courseId));
+  app.post("/api/users/:userId/courses/:courseId", async (req, res) => {
+    const userId = await requestedUserId(req, db), courseId = param(req, "courseId");
+    await requireCourse(db, courseId); res.json(await dao.enrollUserInCourse(userId, courseId));
   });
-  app.delete("/api/users/:userId/courses/:courseId", (req, res) => {
-    const userId = requestedUserId(req, db), courseId = param(req, "courseId");
-    requireCourse(db, courseId); dao.unenrollUserFromCourse(userId, courseId); res.sendStatus(200);
+  app.delete("/api/users/:userId/courses/:courseId", async (req, res) => {
+    const userId = await requestedUserId(req, db), courseId = param(req, "courseId");
+    await requireCourse(db, courseId); await dao.unenrollUserFromCourse(userId, courseId); res.sendStatus(200);
   });
-  app.get("/api/courses/:courseId/users", (req, res) => {
-    currentUser(req, db);
-    const courseId = param(req, "courseId"); requireCourse(db, courseId);
-    const ids = new Set(db.enrollments.filter((item) => item.course === courseId).map((item) => item.user));
-    res.json(db.users.filter((user) => ids.has(user._id)).map(publicUser));
+  app.get("/api/courses/:courseId/users", async (req, res) => {
+    await currentUser(req, db);
+    const courseId = param(req, "courseId"); await requireCourse(db, courseId);
+    const memberships = await db.enrollments.find({ course: courseId }).lean();
+    res.json((await db.users.find({ _id: { $in: memberships.map((item) => item.user) } }).lean()).map(publicUser));
   });
 }

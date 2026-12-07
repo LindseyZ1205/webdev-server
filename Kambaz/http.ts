@@ -27,27 +27,28 @@ export function publicUser(user: User): PublicUser {
   const { password: _password, ...safe } = user;
   return safe;
 }
-export function currentUser(req: Request, db: Database): User {
-  const user = db.users.find((item) => item._id === req.session.userId);
+export async function currentUser(req: Request, db: Database): Promise<User> {
+  if (!req.session.userId) throw new HttpError(401, "Please sign in first");
+  const user = await db.users.findById(req.session.userId).lean();
   if (!user) throw new HttpError(401, "Please sign in first");
   return user;
 }
 export function requireFaculty(db: Database): RequestHandler {
-  return (req, _res, next) => {
-    const user = currentUser(req, db);
+  return async (req, _res, next) => {
+    const user = await currentUser(req, db);
     if (user.role !== "FACULTY" && user.role !== "ADMIN") throw new HttpError(403, "Faculty access is required");
     next();
   };
 }
-export function requestedUserId(req: Request, db: Database): string {
-  const user = currentUser(req, db);
+export async function requestedUserId(req: Request, db: Database): Promise<string> {
+  const user = await currentUser(req, db);
   const id = param(req, "userId") === "current" ? user._id : param(req, "userId");
-  if (user._id !== id && user.role === "STUDENT") throw new HttpError(403, "You can only change your own enrollment");
-  if (!db.users.some((item) => item._id === id)) throw new HttpError(404, "User not found");
+  if (user._id !== id && !["FACULTY", "ADMIN"].includes(user.role)) throw new HttpError(403, "You can only change your own enrollment");
+  if (!await db.users.exists({ _id: id })) throw new HttpError(404, "User not found");
   return id;
 }
-export function requireCourse(db: Database, id: string) {
-  const course = db.courses.find((item) => item._id === id);
+export async function requireCourse(db: Database, id: string) {
+  const course = await db.courses.findById(id).lean();
   if (!course) throw new HttpError(404, "Course not found");
   return course;
 }

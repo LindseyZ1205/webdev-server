@@ -3,14 +3,30 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import createApp from "../app";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { connectDatabase, disconnectDatabase } from "../Kambaz/Database/connection";
+import { seedDatabase } from "../Kambaz/Database";
+import type { Express } from "express";
+import mongoose from "mongoose";
 
-let server: Server, base: string;
+let server: Server, base: string, app: Express, mongo: MongoMemoryServer;
 before(async () => {
-  server = createApp().listen(0, "127.0.0.1");
+  process.env.SERVER_ENV = "development";
+  process.env.SESSION_SECRET = "test-session-secret-only";
+  mongo = await MongoMemoryServer.create();
+  process.env.DATABASE_CONNECTION_STRING = mongo.getUri("kambaz_test");
+  await connectDatabase();
+  app = createApp();
+  server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(async () => { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); });
+after(async () => {
+  if (server) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  if (app) await app.locals.sessionStore.close();
+  await disconnectDatabase();
+  if (mongo) await mongo.stop();
+});
 async function api(path: string, method = "GET", payload?: unknown, cookie?: string) {
   const response = await fetch(base + path, {
     method,
@@ -141,4 +157,91 @@ test("CORS allows the configured local client and rejects an unrelated origin", 
   assert.equal(allowed.headers.get("access-control-allow-origin"), "http://localhost:3000");
   assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
   assert.equal((await fetch(base + "/api/courses", { headers: { Origin: "https://unrelated.example" } })).status, 403);
+});
+
+test("Lab 6 uses MongoDB, validates input, filters todos, and preserves generated IDs", async () => {
+  const status = (await api("/lab6/status")).data;
+  assert.equal(status.mongo, true); assert.equal(status.configured, true);
+  assert.equal(status.database, "kambaz_test"); assert.equal(status.uri, undefined);
+  assert.equal((await api("/lab6/todos", "POST", { title: "   " })).status, 400);
+  assert.equal((await api("/lab6/todos", "POST", { title: "Invalid", completed: "false" })).status, 400);
+  const created = await api("/lab6/todos", "POST", { title: "Mongo task", completed: false, _id: "do-not-use" });
+  assert.equal(created.status, 201); assert.notEqual(created.data._id, "do-not-use");
+  const id = created.data._id;
+  assert.ok(await mongoose.connection.db!.collection("todos").findOne({ _id: id }));
+  const updated = await api(`/lab6/todos/${id}`, "PUT", { title: "Saved to Mongo", completed: true, _id: "different" });
+  assert.equal(updated.data._id, id); assert.equal(updated.data.completed, true);
+  assert.ok((await api("/lab6/todos?completed=true")).data.some((todo: { _id: string }) => todo._id === id));
+  assert.ok(!(await api("/lab6/todos?completed=false")).data.some((todo: { _id: string }) => todo._id === id));
+  assert.equal((await api("/lab6/todos?completed=maybe")).status, 400);
+  assert.equal((await api(`/lab6/todos/${id}`, "DELETE")).status, 200);
+  assert.equal((await api(`/lab6/todos/${id}`)).status, 404);
+  assert.equal((await api(`/lab6/todos/${id}`, "PUT", { title: "Gone" })).status, 404);
+});
+
+test("Admin queries combine role and partial names, redact passwords, and support TA CRUD", async () => {
+  const admin = await signin("admin", "admin123");
+  assert.equal((await api("/api/users")).status, 401);
+  const faculty = (await api("/api/users?role=FACULTY&name=FUR", "GET", undefined, admin)).data;
+  assert.equal(faculty.length, 1); assert.equal(faculty[0].username, "nick_fury");
+  assert.equal(faculty[0].password, undefined);
+  assert.equal((await api("/api/users?role=INVALID", "GET", undefined, admin)).status, 400);
+  assert.equal((await api("/api/users?name=%5B", "GET", undefined, admin)).data.length, 0);
+  const created = await api("/api/users", "POST", { username: "new-ta", password: "temp123", firstName: "Alex", lastName: "Learner", role: "TA" }, admin);
+  assert.equal(created.status, 201); assert.equal(created.data.role, "TA");
+  const id = created.data._id;
+  assert.equal((await api(`/api/users/${id}`, "GET", undefined, admin)).data.firstName, "Alex");
+  const saved = await mongoose.connection.db!.collection("users").findOne({ _id: id });
+  assert.ok(saved?.password.startsWith("scrypt$")); assert.notEqual(saved?.password, "temp123");
+  const ta = await signin("new-ta", "temp123");
+  assert.equal((await api("/api/courses", "POST", { name: "Cannot create" }, ta)).status, 403);
+  assert.equal((await api("/api/users/nick_fury", "PUT", { firstName: "Cannot change" }, ta)).status, 403);
+  await api(`/api/users/${id}`, "PUT", { lastName: "Updated", role: "STUDENT", password: "new-password" }, admin);
+  assert.equal((await api("/api/users/signin", "POST", { username: "new-ta", password: "temp123" })).status, 401);
+  const fresh = await signin("new-ta", "new-password");
+  assert.equal((await api("/api/users/profile", "GET", undefined, fresh)).data.role, "STUDENT");
+  assert.equal((await api(`/api/users/${id}`, "DELETE", undefined, admin)).status, 200);
+  assert.equal((await api(`/api/users/${id}`, "GET", undefined, admin)).status, 404);
+  assert.equal((await api("/api/users/admin", "DELETE", undefined, admin)).status, 400);
+});
+
+test("Mongo records and login sessions survive a server restart and database reconnect", async () => {
+  const faculty = await signin("nick_fury", "fury123");
+  const course = (await api("/api/courses", "POST", { name: "Persistent course" }, faculty)).data;
+  const module = (await api(`/api/courses/${course._id}/modules`, "POST", { name: "Persistent module" }, faculty)).data;
+  const assignment = (await api(`/api/courses/${course._id}/assignments`, "POST", { title: "Persistent assignment" }, faculty)).data;
+  const todo = (await api("/lab6/todos", "POST", { title: "Persistent todo" })).data;
+  const before = (await api("/api/users", "GET", undefined, faculty)).data.length;
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await app.locals.sessionStore.close();
+  await disconnectDatabase();
+  await connectDatabase();
+  app = createApp(); server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  assert.equal((await api(`/api/courses/${course._id}`)).data.name, "Persistent course");
+  assert.ok((await api(`/api/courses/${course._id}/modules`)).data.some((item: { _id: string }) => item._id === module._id));
+  assert.equal((await api(`/api/assignments/${assignment._id}`)).data.title, "Persistent assignment");
+  assert.equal((await api(`/lab6/todos/${todo._id}`)).data.title, "Persistent todo");
+  assert.equal((await api("/api/users/profile", "GET", undefined, faculty)).data._id, "nick_fury");
+  assert.ok((await api("/api/users/current/courses", "GET", undefined, faculty)).data.some((item: { _id: string }) => item._id === course._id));
+  assert.equal((await api("/api/users", "GET", undefined, faculty)).data.length, before);
+  assert.equal((await api("/api/users/new-ta", "GET", undefined, faculty)).status, 404);
+  await api(`/api/courses/${course._id}`, "DELETE", undefined, faculty);
+  await api(`/lab6/todos/${todo._id}`, "DELETE");
+});
+
+
+test("Original textbook demo passwords migrate without resetting profiles or changed credentials", async () => {
+  const users = mongoose.connection.db!.collection<{ _id: string; username: string; password: string; firstName: string }>("users");
+  await users.updateOne({ _id: "iron_man" }, { $set: { password: "stark123", firstName: "Keep my profile" } });
+  const facultyBefore = (await users.findOne({ _id: "nick_fury" }))!.password;
+  await seedDatabase();
+  const migrated = await users.findOne({ _id: "iron_man" });
+  assert.ok(migrated!.password.startsWith("scrypt$"));
+  assert.equal(migrated!.firstName, "Keep my profile");
+  assert.equal((await users.findOne({ _id: "nick_fury" }))!.password, facultyBefore);
+  await signin("iron_man", "stark123");
+  await seedDatabase();
+  assert.equal((await users.findOne({ _id: "iron_man" }))!.password, migrated!.password);
 });

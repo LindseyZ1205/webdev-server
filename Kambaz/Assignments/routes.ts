@@ -5,8 +5,8 @@ import { body, HttpError, param, requireCourse, requireFaculty, text } from "../
 import AssignmentsDao from "./dao";
 export default function AssignmentRoutes(app: Express, db: Database) {
   const dao = AssignmentsDao(db);
-  const find = (id: string) => {
-    const assignment = db.assignments.find((item) => item._id === id);
+  const find = async (id: string) => {
+    const assignment = await db.assignments.findById(id).lean();
     if (!assignment) throw new HttpError(404, "Assignment not found"); return assignment;
   };
   const readAssignment = (req: Request, creating = false) => {
@@ -25,18 +25,18 @@ export default function AssignmentRoutes(app: Express, db: Database) {
     }
     return patch;
   };
-  app.get("/api/courses/:courseId/assignments", (req, res) => {
-    const id = param(req, "courseId"); requireCourse(db, id); res.json(dao.findAssignmentsForCourse(id));
+  app.get("/api/courses/:courseId/assignments", async (req, res) => {
+    const id = param(req, "courseId"); await requireCourse(db, id); res.json(await dao.findAssignmentsForCourse(id));
   });
-  app.get("/api/assignments/:assignmentId", (req, res) => { res.json(find(param(req, "assignmentId"))); });
-  app.post("/api/courses/:courseId/assignments", requireFaculty(db), (req, res) => {
-    const course = param(req, "courseId"); requireCourse(db, course);
-    res.status(201).json(dao.createAssignment({ ...structuredClone(assignmentDefaults), ...readAssignment(req, true), course }));
+  app.get("/api/assignments/:assignmentId", async (req, res) => { res.json(await find(param(req, "assignmentId"))); });
+  app.post("/api/courses/:courseId/assignments", requireFaculty(db), async (req, res) => {
+    const course = param(req, "courseId"); await requireCourse(db, course);
+    res.status(201).json(await dao.createAssignment({ ...structuredClone(assignmentDefaults), ...readAssignment(req, true), course }));
   });
-  app.put("/api/assignments/:assignmentId", requireFaculty(db), (req, res) => {
-    const id = param(req, "assignmentId"); find(id); res.json(dao.updateAssignment(id, readAssignment(req)));
+  app.put("/api/assignments/:assignmentId", requireFaculty(db), async (req, res) => {
+    const id = param(req, "assignmentId"); await find(id); res.json(await dao.updateAssignment(id, readAssignment(req)));
   });
-  app.delete("/api/assignments/:assignmentId", requireFaculty(db), (req, res) => {
-    const id = param(req, "assignmentId"); find(id); dao.deleteAssignment(id); res.sendStatus(200);
+  app.delete("/api/assignments/:assignmentId", requireFaculty(db), async (req, res) => {
+    const id = param(req, "assignmentId"); await find(id); await dao.deleteAssignment(id); res.sendStatus(200);
   });
 }

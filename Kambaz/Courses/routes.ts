@@ -13,19 +13,19 @@ export default function CourseRoutes(app: Express, db: Database) {
     if (creating) patch.name = text(input.name, "Name", true).trim();
     return patch;
   };
-  const createCourse = (req: Request, res: Response) => {
-    const user = currentUser(req, db);
-    const course = dao.createCourse({ name: "", subtitle: "", description: "", image: "/images/reactjs.svg", number: "", startDate: "", ...readCourse(req, true) });
-    enrollments.enrollUserInCourse(user._id, course._id); res.status(201).json(course);
+  const createCourse = async (req: Request, res: Response) => {
+    const user = await currentUser(req, db);
+    const course = await dao.createCourse({ name: "", subtitle: "", description: "", image: "/images/reactjs.svg", number: "", startDate: "", ...readCourse(req, true) });
+    await enrollments.enrollUserInCourse(user._id, course._id); res.status(201).json(course);
   };
-  app.get("/api/courses", (_req, res) => { res.json(dao.findAllCourses()); });
-  app.get("/api/courses/:courseId", (req, res) => { res.json(requireCourse(db, param(req, "courseId"))); });
+  app.get("/api/courses", async (_req, res) => { res.json(await dao.findAllCourses()); });
+  app.get("/api/courses/:courseId", async (req, res) => { res.json(await requireCourse(db, param(req, "courseId"))); });
   app.post("/api/users/current/courses", requireFaculty(db), createCourse);
   app.post("/api/courses", requireFaculty(db), createCourse);
-  app.put("/api/courses/:courseId", requireFaculty(db), (req, res) => {
-    const id = param(req, "courseId"); requireCourse(db, id); res.json(dao.updateCourse(id, readCourse(req)));
+  app.put("/api/courses/:courseId", requireFaculty(db), async (req, res) => {
+    const id = param(req, "courseId"); await requireCourse(db, id); res.json(await dao.updateCourse(id, readCourse(req)));
   });
-  app.delete("/api/courses/:courseId", requireFaculty(db), (req, res) => {
-    const id = param(req, "courseId"); requireCourse(db, id); dao.deleteCourse(id); res.sendStatus(200);
+  app.delete("/api/courses/:courseId", requireFaculty(db), async (req, res) => {
+    const id = param(req, "courseId"); await requireCourse(db, id); await dao.deleteCourse(id); res.sendStatus(200);
   });
 }

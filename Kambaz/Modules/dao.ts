@@ -1,15 +1,12 @@
-import { randomUUID } from "node:crypto";
 import type { CourseModule, Database } from "../types";
 export default function ModulesDao(db: Database) {
   return {
-    findModulesForCourse: (id: string) => db.modules.filter((module) => module.course === id),
-    createModule: (input: Omit<CourseModule, "_id">) => {
-      const module = { ...input, _id: randomUUID() }; db.modules.push(module); return module;
-    },
+    findModulesForCourse: (course: string) => db.modules.find({ course }).lean(),
+    createModule: async (input: Omit<CourseModule, "_id">) => (await db.modules.create(input)).toObject(),
     updateModule: (id: string, patch: Partial<CourseModule>) => {
-      const module = db.modules.find((item) => item._id === id);
-      if (module) Object.assign(module, patch, { _id: id, course: module.course }); return module;
+      const { _id: _ignoredId, course: _ignoredCourse, ...safe } = patch;
+      return db.modules.findByIdAndUpdate(id, { $set: safe }, { returnDocument: "after", runValidators: true }).lean();
     },
-    deleteModule: (id: string) => { db.modules = db.modules.filter((item) => item._id !== id); },
+    deleteModule: (id: string) => db.modules.deleteOne({ _id: id }),
   };
 }

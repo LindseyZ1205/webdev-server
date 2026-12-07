@@ -1,53 +1,72 @@
-# Web Development — A5 server
+# Web Development — A6 MongoDB server
 
-Express / TypeScript companion to Yingzi Zhang's `webdev-client`. Work is on branch `a5` in a separate sibling repository.
+Express / TypeScript companion to Yingzi Zhang's `webdev-client`, branch `ch6`. Kambaz users, courses, modules, assignments, enrollments, Lab 6 todos, and login sessions are stored in MongoDB. There is no in-memory substitute when MongoDB is unavailable. The existing Lab 5 examples remain available and retain their original instructional in-memory behavior.
 
 ## Run locally
 
 ```sh
-npm install
+npm ci
+cp .env.example .env
+# Set DATABASE_CONNECTION_STRING to a running local MongoDB or an Atlas database.
+# Set a private SESSION_SECRET. Do not commit .env or paste the URI into public code.
 npm run dev
 # or npm start
 ```
 
-The default port is 4000. In the client set `NEXT_PUBLIC_HTTP_SERVER=http://localhost:4000`, then start Next.js. `.env` is optional locally; `.env.example` documents the settings. A temporary session secret is generated for local development if none is configured.
+The default port is 4000. Set the client's `NEXT_PUBLIC_HTTP_SERVER=http://localhost:4000`. `CLIENT_URL` is a comma-separated list of exact frontend origins. `DATABASE_CONNECTION_STRING` is required; startup fails clearly rather than falling back to arrays. `/lab6/status` reports connection/configuration booleans and the database name, never the URI or credentials.
+
+## Storage and sample records
+
+- `_id` and course/user foreign keys stay strings to match the existing client and textbook seed files.
+- Schemas validate roles, names, points, and required fields. Usernames and `(user, course)` enrollments have unique indexes.
+- First startup seeds empty collections, then records completion in `seed_metadata`. Later restarts do not overwrite changes or recreate deleted examples. Never run this classroom application against an unrelated database.
+- Passwords are stored as salted scrypt hashes and omitted from every user response. When original textbook demo users were imported with their original plain-string passwords, startup migrates only those exact username/password matches to hashes without resetting profile edits. Other legacy import formats require a deliberate migration; they are not silently rewritten.
+- `connect-mongo` stores sessions in MongoDB. Keep `SESSION_SECRET` unchanged to preserve valid logins across server restarts.
+- Deleting a course also removes its modules, assignments, and enrollments. Deleting a user removes only that user's account and enrollments.
+
+Fictional textbook demo accounts (do not enter real passwords or private information):
+
+| Username | Demo password | Role |
+| --- | --- | --- |
+| `iron_man` | `stark123` | STUDENT |
+| `teaching_assistant` | `ta123` | TA |
+| `nick_fury` | `fury123` | FACULTY |
+| `admin` | `admin123` | ADMIN |
+
+## API
+
+- Lab 6 connection: `GET /lab6/status`.
+- Lab 6 todos: `GET/POST /lab6/todos`, `GET/PUT/DELETE /lab6/todos/:todoId`, and `GET /lab6/todos?completed=true` (or `false`). These are public textbook exercise records.
+- Accounts: `POST /api/users/signup`, `POST /api/users/signin`, `GET /api/users/profile`, `POST /api/users/signout`.
+- Users: `GET/POST /api/users`, `GET/PUT/DELETE /api/users/:userId`. Staff list queries support `?role=TA`, `?name=alex`, or both, with case-insensitive partial first/last name matching.
+- Courses: `GET/POST /api/courses`, `GET/PUT/DELETE /api/courses/:courseId`; the existing `POST /api/users/current/courses` also enrolls the creating faculty member.
+- Modules: `GET/POST /api/courses/:courseId/modules`, `PUT/DELETE /api/modules/:moduleId`.
+- Assignments: `GET/POST /api/courses/:courseId/assignments`, `GET/PUT/DELETE /api/assignments/:assignmentId`.
+- Enrollments: `GET /api/enrollments`, `GET /api/users/:userId/courses`, `POST/DELETE /api/users/:userId/courses/:courseId`, and `GET /api/courses/:courseId/users`. Use `current` for the logged-in user.
+
+Kambaz course/module/assignment reads are public. Editing them requires a faculty or admin session. Users must sign in for account/enrollment APIs; students and TAs cannot edit another account or enrollment. Public signup always creates a STUDENT, even if the payload requests ADMIN. Faculty/admin users can manage users; the client exposes the Users management screen to ADMIN. A user cannot change their own role or delete their own account.
+
+## Checks
 
 ```sh
 npm run typecheck
 npm test
 ```
 
-## Included routes
+Tests start a real temporary `mongod` using `mongodb-memory-server`, with an isolated test database. The first run may download the MongoDB binary. They do not use your `.env` Atlas connection. Checks cover existing A5 routes, validation, sessions/role restrictions, course scoping and dependent deletion, Lab 6 CRUD/filtering, user role/name queries, password hashing, and data/session persistence after closing and recreating the API and reconnecting to MongoDB. This is an actual database integration check, not an array mock.
 
-- `/`, `/hello`, `/lab5/welcome`
-- Lab arithmetic: `/lab5/add/:a/:b`, subtract, multiply, divide; `/lab5/calculator?operation=add&a=2&b=3`
-- Lab assignment and module object reads and property changes
-- Lab todos: list, ID lookup, completed filter, instructional GET changes, and JSON POST / PUT / DELETE with 400 / 404 handling
-- Kambaz accounts: sign in, sign up, profile, profile update, sign out, faculty user management
-- Courses, course-specific modules and assignments, enrollment and course members
+## Deploy
 
-Kambaz read-only course, module and assignment APIs are public for the course grader. Editing courses/modules/assignments requires a faculty session. Students can manage their own enrollments; faculty can manage course members. API responses never include passwords. The public signup form creates a student; it cannot grant itself a faculty role.
+Create a **new** Render web service from branch `ch6`; do not replace the A5 service. Build: `npm ci`. Start: `npm start`. Use a free instance if offered. Configure these private host settings:
 
-Fictional textbook demo accounts (do not enter real passwords or personal information):
+- `DATABASE_CONNECTION_STRING`: Atlas URI including the database name; only on the server.
+- `SERVER_ENV=production`.
+- `CLIENT_URL`: the exact public Vercel `ch6` preview origin; multiple explicit origins may be comma-separated.
+- `SESSION_SECRET`: a long random value, never committed.
+- `PORT`: provided by Render.
 
-| Username | Demo password | Role |
-| --- | --- | --- |
-| iron_man | stark123 | Student |
-| nick_fury | fury123 | Faculty |
+Allow the hosting service to reach Atlas through Atlas Network Access. Set the client `NEXT_PUBLIC_HTTP_SERVER` to the new server's HTTPS origin and rebuild. Verify `/lab6/status`, CRUD persistence, sign-in, and browser flows against that public deployment before submitting the client's GitHub and branch-preview links at [Kambaz A6](https://kambaz.dev/assignments/a6).
 
-## Chapter 5 storage and limits
+Production cookies are `HttpOnly`, `Secure`, and `SameSite=None` for Vercel-to-Render requests. The client sends credentials. Browser third-party-cookie restrictions can affect cross-site login; validate the deployed flow rather than assuming it works from an API-only check.
 
-Collections and sessions live in process memory. Browser refreshes retain changes while this Express process runs; restarting or redeploying resets them. This is a classroom demonstration, not a production authentication system: the fictional demo credentials use the chapter's plain-string comparison, and the session store is Express's development MemoryStore. MongoDB and permanent persistence belong to the next chapter. Legacy GET mutation URLs exist only to demonstrate the book's first exercises; the Kambaz application uses POST, PUT and DELETE.
-
-## Hosting settings
-
-For Render, select this repository's `a5` branch, Build `npm ci`, Start `npm start`, and the free instance if available. Runtime package `tsx` is included in dependencies.
-
-- `SERVER_ENV=production`
-- `CLIENT_URL` = the actual Vercel `a5` origin, no trailing slash; multiple explicit origins can be comma-separated
-- `SESSION_SECRET` = a newly generated secret set only in the host dashboard, never committed
-- `PORT` is supplied by the hosting platform
-
-Production session cookies use HTTPS, `HttpOnly`, and `SameSite=None` for Vercel-to-Render requests. Client HTTP requests must send credentials. Third-party-cookie blocking can prevent cross-site login; test the actual deployed browser flow. Set the client `NEXT_PUBLIC_HTTP_SERVER` to the actual deployed server HTTPS origin and rebuild the client. No deployed URL is claimed in this repository until deployment is verified.
-
-Implementation assistance: OpenAI Codex helped draft and check this A5 implementation. Seed course content was copied from the existing A4 classroom project. This note does not claim that generated code was independently authored or reviewed by the student.
+Implementation assistance: OpenAI Codex helped draft and check this implementation. The seed course content came from the existing classroom project. This does not claim that generated code was independently authored or reviewed by the student.
